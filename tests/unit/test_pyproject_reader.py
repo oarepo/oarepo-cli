@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from oarepo_cli.core.errors import ConfigurationError
+from oarepo_cli.core.errors import ConfigurationError, ValidationError
 from oarepo_cli.services import pyproject_reader
 
 if TYPE_CHECKING:
@@ -223,6 +223,24 @@ default_extras = ["dev", "tests"]
     data = pyproject_reader.PyProjectReader().read(tmp_path / "pyproject.toml")
 
     assert data.default_extras == ["dev", "tests"]
+
+
+def test_default_extras_rejects_string(tmp_path: Path) -> None:
+    """A comma-separated string is not supported - only the list form is."""
+    (tmp_path / "pyproject.toml").write_text(
+        """
+[project]
+name = "test-package"
+
+[tool.oarepo]
+default_extras = "development,tests"
+"""
+    )
+
+    data = pyproject_reader.PyProjectReader().read(tmp_path / "pyproject.toml")
+
+    with pytest.raises(ValidationError, match="must be a list of strings"):
+        _ = data.default_extras
 
 
 def test_extracts_uv_build_module_names_and_root(tmp_path: Path) -> None:
