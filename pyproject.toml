@@ -53,15 +53,13 @@ dependencies = [
     # (write-only, full-dict dump), tomlkit is round-trip-preserving --
     # comments, key order, and formatting elsewhere in the file survive.
     "tomlkit>=0.13.0",
-    # Docker services management (services/services_lifecycle.py). Pulled
-    # from the rustfs branch of a fork (see [tool.uv.sources] below) until
-    # RustFS support lands upstream; the [s3] extra pulls in boto3, needed
-    # by that branch's healthcheck to create RustFS's default bucket (unlike
-    # MinIO, RustFS doesn't auto-create it from the data volume at startup).
-    # Projects depending on oarepo-cli can't inherit that git pin, so
-    # _site_bootstrap/oarepo_cli_rustfs_bootstrap.pth installs the fork into
-    # their environment at interpreter startup until this is released.
-    "docker-services-cli[s3]>=0.12.0,<1.0.0",
+    # Docker services management (services/services_lifecycle.py). RustFS
+    # support was released in 0.12.4; the [s3] extra pulls in botocore, needed
+    # by the healthcheck to create RustFS's default bucket (unlike MinIO,
+    # RustFS doesn't auto-create it from the data volume at startup).
+    # A git-build fallback can be switched on via USE_GIT_BUILD in
+    # oarepo_cli/_docker_services_cli_patch.py (see [tool.uv.sources] below).
+    "docker-services-cli[s3]>=0.12.4,<1.0.0",
 ]
 requires-python = ">=3.14,<3.15"
 
@@ -97,17 +95,16 @@ url = "https://gitlab.cesnet.cz/api/v4/projects/1408/packages/pypi/simple"
 
 [tool.uv.sources]
 invenio-cli = { index = "cesnet" }
-# Not yet released upstream/on the cesnet index -- switch back to a normal
-# version constraint once RustFS support lands in a real docker-services-cli
-# release.
+# Fallback to a git build of docker-services-cli: uncomment this entry together
+# with setting USE_GIT_BUILD = True in oarepo_cli/_docker_services_cli_patch.py
+# (and keep the URL/branch in sync with GIT_REPOSITORY_URL/GIT_REVISION there).
 #
-# WARNING: uv only applies [tool.uv.sources] for the *root* project of a
-# resolution, so this pin covers oarepo-cli's own environment but NOT projects
-# that merely depend on oarepo-cli (they resolve docker-services-cli from PyPI).
-# _site_bootstrap/oarepo_cli_rustfs_bootstrap.pth repairs those environments at
-# interpreter startup; see that module's docstring. Remove both together with
-# this entry once RustFS support is released.
-docker-services-cli = { git = "https://github.com/mesemus/docker-services-cli", branch = "rustfs" }
+# uv only applies [tool.uv.sources] for the *root* project of a resolution, so
+# this pin covers oarepo-cli's own environment but NOT projects that merely
+# depend on oarepo-cli (they resolve docker-services-cli from PyPI). The
+# oarepo_cli_rustfs_bootstrap.pth hook repairs those environments at
+# interpreter startup when USE_GIT_BUILD is on; see that module's docstring.
+# docker-services-cli = { git = "https://github.com/mesemus/docker-services-cli", branch = "rustfs" }
 
 [tool.hatch.build.targets.sdist]
 include = [

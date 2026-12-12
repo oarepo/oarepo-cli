@@ -20,10 +20,9 @@ from oarepo_cli.services import process
 def _check_s3_service_supported(s3_service: str) -> None:
     """Fail early if the installed docker-services-cli can't provide ``s3_service``.
 
-    RustFS support (``ServiceType.RUSTFS``, the default) isn't in any
-    published docker-services-cli release yet -- only a fork carries it (see
-    pyproject.toml's ``[tool.uv.sources]``). Whoever ends up with a plain
-    upstream install (a different lockfile, a manual override, ...) would
+    RustFS support (``ServiceType.RUSTFS``, the default) was added in
+    docker-services-cli 0.12.4. Whoever ends up with an older install (a
+    different lockfile, a manual override, ...) would
     otherwise only find out via a much less clear ``click.BadParameter``
     raised deep inside the ``docker-services-cli`` subprocess.
 
@@ -43,7 +42,7 @@ def _check_s3_service_supported(s3_service: str) -> None:
             f"The installed docker-services-cli does not support {s3_service!r} as an s3 "
             f"service (available: {', '.join(available) or 'none'}). Install a "
             "docker-services-cli build with RustFS support, e.g. "
-            '`uv add "docker-services-cli @ git+https://github.com/mesemus/docker-services-cli@rustfs"`, '
+            '`uv add "docker-services-cli[s3]>=0.12.4"`, '
             "or set services.s3 to a supported value (OAREPO_SERVICES_S3 or "
             "[tool.oarepo-cli.services].s3 in pyproject.toml)."
         )
