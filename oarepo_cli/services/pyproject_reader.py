@@ -102,8 +102,21 @@ class PyProjectData:
 
     @property
     def default_extras(self) -> list[str]:
-        """Default extras to always install, from [tool.oarepo].default_extras."""
-        return self.raw.get("tool", {}).get("oarepo", {}).get("default_extras", [])
+        """Default extras to always install, from [tool.oarepo].default_extras.
+
+        Must be a list of extra names, e.g. ``default_extras = ["development", "tests"]``.
+
+        Raises:
+            ValidationError: If the value is not a list of strings.
+
+        """
+        value = self.raw.get("tool", {}).get("oarepo", {}).get("default_extras", [])
+        if not isinstance(value, list) or not all(isinstance(extra, str) for extra in value):
+            from oarepo_cli.core.errors import ValidationError
+
+            msg = f'[tool.oarepo].default_extras must be a list of strings (e.g. ["development"]), got {value!r}'
+            raise ValidationError(msg)
+        return value
 
     @property
     def uv_build_module_names(self) -> list[str]:

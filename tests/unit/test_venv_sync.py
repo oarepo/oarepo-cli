@@ -243,3 +243,90 @@ def test_extras_list_format_each_extra_separate_flag(
     manager.ensure_venv(requirements, quiet=True)
 
     # This should succeed - if the format was wrong, the mock wouldn't match
+
+
+def test_default_extras_from_pyproject_are_installed(
+    mock_project_root: Path,
+    fake_process: FakeProcess,
+) -> None:
+    """[tool.oarepo].default_extras are added to uv sync (e.g. oarepo-app's "development")."""
+    pyproject = mock_project_root / "pyproject.toml"
+    pyproject.write_text(
+        pyproject.read_text().replace("rdm = []", "rdm = []\ndevelopment = []")
+        + '\n[tool.oarepo]\ndefault_extras = ["development", "tests", "missing"]\n'
+    )
+    venv_path = mock_project_root / ".venv"
+    config = CliConfig(venv=VenvConfig(path=venv_path))
+    manager = VirtualEnvironmentManager(config, project_root=mock_project_root)
+
+    fake_process.register(["uv", "venv", "--python", "python3.14", "--seed", str(venv_path)])
+    python_path = venv_path / "bin" / "python"
+    # "tests" is not duplicated, "missing" is filtered out as it is not a defined extra
+    expected = [
+        "uv",
+        "sync",
+        "--python",
+        str(python_path),
+        "--prerelease",
+        "allow",
+        "--extra",
+        "dev",
+        "--extra",
+        "tests",
+        "--extra",
+        "oarepo14",
+        "--extra",
+        "development",
+    ]
+    fake_process.register(expected)
+
+    manager.ensure_venv(
+        VenvRequirements(python_binary="python3.14", oarepo_version=14, extras=[], editable=True),
+        quiet=True,
+    )
+
+    assert fake_process.call_count(expected) == 1
+
+
+def test_default_extras_in_non_editable_install(
+    mock_project_root: Path,
+    fake_process: FakeProcess,
+) -> None:
+    """The wheel-based install also includes [tool.oarepo].default_extras."""
+    pyproject = mock_project_root / "pyproject.toml"
+    pyproject.write_text(pyproject.read_text() + '\n[tool.oarepo]\ndefault_extras = ["rdm"]\n')
+    venv_path = mock_project_root / ".venv"
+    config = CliConfig(venv=VenvConfig(path=venv_path))
+    manager = VirtualEnvironmentManager(config, project_root=mock_project_root)
+
+    fake_process.register(["uv", "venv", "--python", "python3.14", "--seed", str(venv_path)])
+    dist_dir = mock_project_root / "dist"
+    wheel_path = dist_dir / "test_project-0.1.0-py3-none-any.whl"
+
+    def create_wheel_callback(_process) -> None:
+        dist_dir.mkdir(exist_ok=True)
+        wheel_path.touch()
+
+    fake_process.register(
+        ["uv", "build", "--wheel", "--out-dir", str(dist_dir), str(mock_project_root)],
+        callback=create_wheel_callback,
+    )
+    python_path = venv_path / "bin" / "python"
+    expected = [
+        "uv",
+        "pip",
+        "install",
+        "--python",
+        str(python_path),
+        "--prerelease",
+        "allow",
+        f"{wheel_path}[dev,tests,oarepo14,rdm]",
+    ]
+    fake_process.register(expected)
+
+    manager.ensure_venv(
+        VenvRequirements(python_binary="python3.14", oarepo_version=14, extras=[], editable=False),
+        quiet=True,
+    )
+
+    assert fake_process.call_count(expected) == 1

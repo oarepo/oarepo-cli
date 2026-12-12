@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from oarepo_cli.core.config import CliConfig
+    from oarepo_cli.services.pyproject_reader import PyProjectData
 
 from oarepo_cli.core.errors import ValidationError
 from oarepo_cli.core.platform import get_platform_detector
@@ -296,6 +297,16 @@ class VirtualEnvironmentManager:
         else:
             self._build_and_install_wheel(requirements, venv_path, quiet=quiet)
 
+    @staticmethod
+    def _desired_extras(requirements: VenvRequirements, pyproject: PyProjectData) -> list[str]:
+        """Extras to install: dev, tests, oarepo<N>, requested extras and [tool.oarepo].default_extras."""
+        extras = ["dev", "tests"]
+        if requirements.oarepo_version is not None:
+            extras.append(f"oarepo{requirements.oarepo_version}")
+        extras.extend(requirements.extras)
+        extras.extend(pyproject.default_extras)
+        return list(dict.fromkeys(extras))
+
     def _sync_editable(self, requirements: VenvRequirements, venv_path: Path, quiet: bool = False) -> None:
         """Sync project dependencies in editable mode using uv sync.
 
@@ -327,14 +338,8 @@ class VirtualEnvironmentManager:
         pyproject = reader.read(pyproject_path)
         available_extras = set(pyproject.optional_dependencies.keys())
 
-        # Build extras list: only include extras that exist in the project
-        desired_extras = ["dev", "tests"]
-        if requirements.oarepo_version is not None:
-            desired_extras.append(f"oarepo{requirements.oarepo_version}")
-        desired_extras.extend(requirements.extras)
-
         # Filter to only request extras that actually exist
-        extras = [extra for extra in desired_extras if extra in available_extras]
+        extras = [extra for extra in self._desired_extras(requirements, pyproject) if extra in available_extras]
 
         # Build uv sync command with all extras
         cmd = [
@@ -399,13 +404,11 @@ class VirtualEnvironmentManager:
 
         wheel_path = wheels[0]
 
-        # Build extras list - include dev and tests for consistency with editable mode
-        extras = ["dev", "tests"]
-        if requirements.oarepo_version is not None:
-            extras.append(f"oarepo{requirements.oarepo_version}")
-        extras.extend(requirements.extras)
+        from oarepo_cli.services.pyproject_reader import PyProjectReader
 
-        extras_str = ",".join(extras)
+        # Same extras as editable mode
+        pyproject = PyProjectReader().read(self._project_root / "pyproject.toml")
+        extras_str = ",".join(self._desired_extras(requirements, pyproject))
 
         # Install the wheel with extras using uv pip
         process.run(
