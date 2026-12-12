@@ -1,12 +1,22 @@
 # SPDX-FileCopyrightText: 2026 CESNET z.s.p.o.
 # SPDX-License-Identifier: MIT
 
-"""Startup bootstrap for the not-yet-released RustFS-capable docker-services-cli.
+"""Optional startup bootstrap that swaps docker-services-cli for a git build.
+
+Current state
+-------------
+Disabled (``USE_GIT_BUILD = False``): RustFS support has been released in
+``docker-services-cli`` 0.12.4, so the PyPI release is used and ``bootstrap()``
+returns immediately. The machinery is kept as a fallback for when oarepo-cli
+again needs an unreleased ``docker-services-cli`` change. To switch to a git
+build, set ``GIT_REPOSITORY_URL``/``GIT_REVISION``, flip ``USE_GIT_BUILD`` to
+``True`` and uncomment the matching ``[tool.uv.sources]`` entry in
+``pyproject.toml``.
 
 Why this exists
 ---------------
-``oarepo-cli`` needs a ``docker-services-cli`` build that knows about RustFS. No
-published release has it yet, so ``pyproject.toml`` pins a fork through
+When ``oarepo-cli`` needs a ``docker-services-cli`` change that no published
+release has yet, ``pyproject.toml`` pins a git build through
 ``[tool.uv.sources]``. uv only honours ``[tool.uv.sources]`` for the *root*
 project of a resolution though: a project that merely *depends* on
 ``oarepo-cli`` resolves ``docker-services-cli`` from PyPI and ends up with a
@@ -52,11 +62,8 @@ Constraints (why this module looks the way it does)
   so never handed that env var to, is instead caught by ``_running_under_pip()``
   reading ``sys.orig_argv``. Neither guard can stand in for the other.
 
-Removing this workaround means deleting this module and the bundled ``.pth``
-hook, their ``[tool.hatch.build.targets.wheel.force-include]`` entries, the
-``[tool.uv.sources]`` entry and the ``docker-services-cli`` comments in
-``pyproject.toml`` -- possible once RustFS support ships in a real
-``docker-services-cli`` release.
+While disabled, the bundled ``.pth`` hook still imports this module on every
+interpreter start, but ``bootstrap()`` returns before touching anything.
 """
 
 from __future__ import annotations
@@ -75,6 +82,11 @@ import urllib.parse
 from collections.abc import Mapping
 from importlib import metadata
 from pathlib import Path
+
+#: Switch between the PyPI release of docker-services-cli (False) and the git
+#: build below (True). Keep in sync with the [tool.uv.sources] entry in
+#: pyproject.toml, which must be uncommented exactly when this is True.
+USE_GIT_BUILD = False
 
 # Keep these in sync with the docker-services-cli dependency and its
 # [tool.uv.sources] entry in pyproject.toml.
@@ -467,7 +479,7 @@ def bootstrap() -> None:
     """
     global _bootstrapped  # noqa: PLW0603  per-interpreter guard for a .pth hook line
 
-    if _bootstrapped:
+    if _bootstrapped or not USE_GIT_BUILD:
         return
     _bootstrapped = True
     if os.environ.get(_RECURSION_GUARD_ENV_VAR) or os.environ.get(SKIP_ENV_VAR):
