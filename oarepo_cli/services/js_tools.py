@@ -61,7 +61,7 @@ def run_jslint(context: ProjectContext, *, quiet: bool = False) -> process.Proce
         )
 
     # Install ESLint dependency if needed
-    result = _ensure_eslint_dependency(package_json_path, root, quiet)
+    result = _ensure_eslint_dependency(root, quiet)
     if not result.success:
         return result
 
@@ -246,7 +246,7 @@ def _ensure_repository_node_modules(context: ProjectContext, root: Path, *, quie
     return top_level_node_modules
 
 
-def _ensure_eslint_dependency(package_json_path: Path, root: Path, quiet: bool) -> process.ProcessResult:
+def _ensure_eslint_dependency(root: Path, quiet: bool) -> process.ProcessResult:
     """Ensure ESLint dependency is installed.
 
     Args:
@@ -258,28 +258,38 @@ def _ensure_eslint_dependency(package_json_path: Path, root: Path, quiet: bool) 
         ProcessResult from installation commands
 
     """
-    with package_json_path.open() as f:
-        package_data = json.load(f)
-
-    dev_deps = package_data.get("devDependencies", {})
-    if "@inveniosoftware/eslint-config-invenio" not in dev_deps:
-        result = process.run(
-            ["pnpm", "add", "-D", "@inveniosoftware/eslint-config-invenio@2"],
-            cwd=root,
-            check=False,
-            output_mode=ProcessOutputMode.INTERACTIVE if not quiet else ProcessOutputMode.CAPTURE,
-        )
-        if not result.success:
-            return result
+    output_mode = (
+        ProcessOutputMode.INTERACTIVE if not quiet else ProcessOutputMode.CAPTURE
+    )
 
     # Check if eslint binary exists
     eslint_bin = root / "node_modules" / ".bin" / "eslint"
     if not eslint_bin.exists():
         result = process.run(
-            ["pnpm", "install"],
+            ["pnpm", "install"], cwd=root, check=False, output_mode=output_mode
+        )
+        if not result.success:
+            return result
+
+    # react18.yaml only exists in eslint-config-invenio >= 2.1.0
+    config_package_json = (
+        root
+        / "node_modules"
+        / "@inveniosoftware"
+        / "eslint-config-invenio"
+        / "package.json"
+    )
+    installed = ()
+    if config_package_json.exists():
+        version = json.loads(config_package_json.read_text()).get("version", "0")
+        installed = tuple(int(p) for p in version.split("-")[0].split(".")[:3])
+
+    if installed < (2, 1, 0):
+        result = process.run(
+            ["pnpm", "add", "-D", "@inveniosoftware/eslint-config-invenio@^2.1.0"],
             cwd=root,
             check=False,
-            output_mode=ProcessOutputMode.INTERACTIVE if not quiet else ProcessOutputMode.CAPTURE,
+            output_mode=output_mode,
         )
         if not result.success:
             return result
