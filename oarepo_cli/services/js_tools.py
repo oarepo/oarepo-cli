@@ -250,7 +250,6 @@ def _ensure_eslint_dependency(root: Path, quiet: bool) -> process.ProcessResult:
     """Ensure ESLint dependency is installed.
 
     Args:
-        package_json_path: Path to package.json
         root: Project root directory
         quiet: If True, suppress output
 
@@ -258,27 +257,17 @@ def _ensure_eslint_dependency(root: Path, quiet: bool) -> process.ProcessResult:
         ProcessResult from installation commands
 
     """
-    output_mode = (
-        ProcessOutputMode.INTERACTIVE if not quiet else ProcessOutputMode.CAPTURE
-    )
+    output_mode = ProcessOutputMode.INTERACTIVE if not quiet else ProcessOutputMode.CAPTURE
 
     # Check if eslint binary exists
     eslint_bin = root / "node_modules" / ".bin" / "eslint"
     if not eslint_bin.exists():
-        result = process.run(
-            ["pnpm", "install"], cwd=root, check=False, output_mode=output_mode
-        )
+        result = process.run(["pnpm", "install"], cwd=root, check=False, output_mode=output_mode)
         if not result.success:
             return result
 
     # react18.yaml only exists in eslint-config-invenio >= 2.1.0
-    config_package_json = (
-        root
-        / "node_modules"
-        / "@inveniosoftware"
-        / "eslint-config-invenio"
-        / "package.json"
-    )
+    config_package_json = root / "node_modules" / "@inveniosoftware" / "eslint-config-invenio" / "package.json"
     installed = ()
     if config_package_json.exists():
         version = json.loads(config_package_json.read_text()).get("version", "0")
