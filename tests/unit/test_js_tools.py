@@ -4,8 +4,8 @@
 """Unit tests for the JavaScript tooling helpers in ``services.js_tools``.
 
 These cover the pure/logic pieces of ``jslint`` and ``jstest --setup`` in
-isolation -- the ESLint dependency ensure logic (version-gated
-``eslint-config-invenio`` upgrade), package.json/pnpm-workspace patching,
+isolation -- the ESLint dependency ensure logic (pnpm-queried
+``eslint-config-invenio`` version gate), package.json/pnpm-workspace patching,
 marker parsing, entry/devDep discovery (with the ``invenio shell`` call
 mocked) and the ``setup_jstests`` orchestration (with the invenio/pnpm
 subprocesses mocked). A real end-to-end run needs an installed venv plus
@@ -108,37 +108,62 @@ def test_patch_pnpm_workspace_creates_when_absent(tmp_path: Path) -> None:
 
 # --- _ensure_eslint_dependency ------------------------------------------------
 
-_ESLINT_CONFIG_ADD = ["pnpm", "add", "-D", "@inveniosoftware/eslint-config-invenio@^2.1.0"]
+_ESLINT_CONFIG_PACKAGE = "@inveniosoftware/eslint-config-invenio"
+_ESLINT_CONFIG_LS = ["pnpm", "ls", _ESLINT_CONFIG_PACKAGE, "--depth", "0", "--json"]
+_ESLINT_CONFIG_ADD = ["pnpm", "add", "-D", f"{_ESLINT_CONFIG_PACKAGE}@^2.1.0"]
 
 
-def _make_node_modules(root: Path, *, config_version: str | None, eslint_bin: bool = True) -> None:
-    """Create a minimal node_modules layout with an optional installed eslint-config-invenio."""
-    if eslint_bin:
-        bin_dir = root / "node_modules" / ".bin"
-        bin_dir.mkdir(parents=True, exist_ok=True)
-        (bin_dir / "eslint").touch()
-    if config_version is not None:
-        pkg = root / "node_modules" / "@inveniosoftware" / "eslint-config-invenio"
-        pkg.mkdir(parents=True)
-        (pkg / "package.json").write_text(json.dumps({"version": config_version}))
+def _make_eslint_bin(root: Path) -> None:
+    """Place a fake eslint binary so the ensure-logic skips the plain ``pnpm install``."""
+    bin_dir = root / "node_modules" / ".bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    (bin_dir / "eslint").touch()
 
 
-def _capture_pnpm(monkeypatch: pytest.MonkeyPatch, *, fail_on: str | None = None) -> list[list[str]]:
-    """Mock ``process.run``, recording invoked commands; ``fail_on`` fails commands containing it."""
+def _capture_pnpm(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    installed_version: str | None = "2.1.0",
+    ls_stdout: str | None = None,
+    fail_on: str | None = None,
+) -> list[list[str]]:
+    """Mock ``process.run``, recording commands; ``pnpm ls`` answers about ``installed_version``.
+
+    The ``pnpm ls`` reply mimics real pnpm (verified against pnpm 11): a JSON
+    list with the package under ``devDependencies``, or no entry at all (exit
+    code stays 0) when it is not installed. ``ls_stdout`` overrides that reply
+    wholesale (for unparseable output); ``fail_on`` fails commands containing it.
+    """
     calls: list[list[str]] = []
 
     def fake_run(cmd: list[str], **_kwargs: object) -> process.ProcessResult:
         calls.append(list(cmd))
-        return _result(return_code=1 if fail_on is not None and fail_on in cmd else 0)
+        if fail_on is not None and fail_on in cmd:
+            return _result(return_code=1)
+        if cmd == _ESLINT_CONFIG_LS:
+            if ls_stdout is not None:
+                return _result(stdout=ls_stdout)
+            project: dict[str, object] = {"name": "probe"}
+            if installed_version is not None:
+                project["devDependencies"] = {_ESLINT_CONFIG_PACKAGE: {"version": installed_version}}
+            return _result(stdout=json.dumps([project]))
+        return _result()
 
     monkeypatch.setattr("oarepo_cli.services.js_tools.process.run", fake_run)
     return calls
 
 
-def test_ensure_eslint_dependency_upgrades_config_below_2_1_0(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """react18.yaml needs >= 2.1.0, so an older installed config must be upgraded."""
-    _make_node_modules(tmp_path, config_version="2.0.3")
-    calls = _capture_pnpm(monkeypatch)
+@pytest.mark.parametrize("version", ["1.9.9", "2.0.3", "2.1.0-rc.1"])
+def test_ensure_eslint_dependency_upgrades_older_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    """Anything below a released 2.1.0 (which first ships configs/react18.yaml) is upgraded.
+
+    Note ``2.1.0-rc.1``: the string starts with "2.1.0" but is a pre-release
+    *before* the real 2.1.0 -- ``packaging`` orders it correctly.
+    """
+    _make_eslint_bin(tmp_path)
+    calls = _capture_pnpm(monkeypatch, installed_version=version)
 
     result = js_tools._ensure_eslint_dependency(tmp_path, quiet=True)
 
@@ -149,21 +174,38 @@ def test_ensure_eslint_dependency_upgrades_config_below_2_1_0(tmp_path: Path, mo
 
 
 @pytest.mark.parametrize("version", ["2.1.0", "2.1.4", "2.2.0", "3.0.0"])
-def test_ensure_eslint_dependency_keeps_config_at_or_above_2_1_0(
+def test_ensure_eslint_dependency_keeps_recent_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str
 ) -> None:
-    _make_node_modules(tmp_path, config_version=version)
-    calls = _capture_pnpm(monkeypatch)
+    _make_eslint_bin(tmp_path)
+    calls = _capture_pnpm(monkeypatch, installed_version=version)
 
     result = js_tools._ensure_eslint_dependency(tmp_path, quiet=True)
 
     assert result.success
-    assert calls == []
+    # only the version query ran
+    assert calls == [_ESLINT_CONFIG_LS]
 
 
-def test_ensure_eslint_dependency_adds_config_when_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _make_node_modules(tmp_path, config_version=None)
-    calls = _capture_pnpm(monkeypatch)
+def test_ensure_eslint_dependency_adds_config_when_not_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pnpm reports no entry for the package (and still exits 0) -> it gets added."""
+    _make_eslint_bin(tmp_path)
+    calls = _capture_pnpm(monkeypatch, installed_version=None)
+
+    result = js_tools._ensure_eslint_dependency(tmp_path, quiet=True)
+
+    assert result.success
+    assert _ESLINT_CONFIG_ADD in calls
+
+
+def test_ensure_eslint_dependency_treats_unparseable_output_as_stale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unreadable pnpm output is not trusted -> the ``pnpm add`` repairs and surfaces real errors."""
+    _make_eslint_bin(tmp_path)
+    calls = _capture_pnpm(monkeypatch, ls_stdout="this is not json")
 
     result = js_tools._ensure_eslint_dependency(tmp_path, quiet=True)
 
@@ -174,20 +216,19 @@ def test_ensure_eslint_dependency_adds_config_when_absent(tmp_path: Path, monkey
 def test_ensure_eslint_dependency_installs_when_eslint_binary_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A project with deps declared but never installed needs a plain ``pnpm install``."""
-    _make_node_modules(tmp_path, config_version="2.1.0", eslint_bin=False)
-    calls = _capture_pnpm(monkeypatch)
+    """A project with deps declared but never installed needs a plain ``pnpm install`` first."""
+    calls = _capture_pnpm(monkeypatch, installed_version="2.1.0")
 
     result = js_tools._ensure_eslint_dependency(tmp_path, quiet=True)
 
     assert result.success
-    # installed version is recent, so only the plain install runs
-    assert calls == [["pnpm", "install"]]
+    # version query runs only after the install, against its result
+    assert calls == [["pnpm", "install"], _ESLINT_CONFIG_LS]
 
 
 def test_ensure_eslint_dependency_propagates_add_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _make_node_modules(tmp_path, config_version="2.0.0")
-    calls = _capture_pnpm(monkeypatch, fail_on="add")
+    _make_eslint_bin(tmp_path)
+    calls = _capture_pnpm(monkeypatch, installed_version="2.0.0", fail_on="add")
 
     result = js_tools._ensure_eslint_dependency(tmp_path, quiet=True)
 
@@ -196,13 +237,12 @@ def test_ensure_eslint_dependency_propagates_add_failure(tmp_path: Path, monkeyp
 
 
 def test_ensure_eslint_dependency_propagates_install_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _make_node_modules(tmp_path, config_version=None, eslint_bin=False)
     calls = _capture_pnpm(monkeypatch, fail_on="install")
 
     result = js_tools._ensure_eslint_dependency(tmp_path, quiet=True)
 
     assert not result.success
-    # bailed out before attempting the config upgrade
+    # bailed out before even querying the version
     assert calls == [["pnpm", "install"]]
 
 

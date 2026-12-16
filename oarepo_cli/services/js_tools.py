@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from oarepo_cli.core.context import ProjectContext
 
+from packaging.version import Version
+
 from oarepo_cli.configuration import resources
 from oarepo_cli.core.errors import ConfigurationError
 from oarepo_cli.services import process
@@ -24,6 +26,11 @@ from oarepo_cli.services.process import ProcessOutputMode
 # ``invenio webpack create`` would leave it out of the merged package.json
 # and the subsequent ``patch-package`` postinstall would fail under pnpm.
 _SEMANTIC_UI_THEME_ENV = {"INVENIO_APP_THEME": '["semantic-ui"]'}
+
+# The generated .eslintrc.yaml extends configs/react18.yaml, which
+# eslint-config-invenio only ships since this minimum version.
+_ESLINT_CONFIG_PACKAGE = "@inveniosoftware/eslint-config-invenio"
+_ESLINT_CONFIG_MIN_VERSION = Version("2.1.0")
 
 
 def run_jslint(context: ProjectContext, *, quiet: bool = False) -> process.ProcessResult:
@@ -266,16 +273,9 @@ def _ensure_eslint_dependency(root: Path, quiet: bool) -> process.ProcessResult:
         if not result.success:
             return result
 
-    # react18.yaml only exists in eslint-config-invenio >= 2.1.0
-    config_package_json = root / "node_modules" / "@inveniosoftware" / "eslint-config-invenio" / "package.json"
-    installed = ()
-    if config_package_json.exists():
-        version = json.loads(config_package_json.read_text()).get("version", "0")
-        installed = tuple(int(p) for p in version.split("-")[0].split(".")[:3])
-
-    if installed < (2, 1, 0):
+    if not _installed_eslint_config_is_recent(root):
         result = process.run(
-            ["pnpm", "add", "-D", "@inveniosoftware/eslint-config-invenio@^2.1.0"],
+            ["pnpm", "add", "-D", f"{_ESLINT_CONFIG_PACKAGE}@^{_ESLINT_CONFIG_MIN_VERSION}"],
             cwd=root,
             check=False,
             output_mode=output_mode,
@@ -291,6 +291,46 @@ def _ensure_eslint_dependency(root: Path, quiet: bool) -> process.ProcessResult:
         cwd=root,
         duration_ms=0,
     )
+
+
+def _installed_eslint_config_is_recent(root: Path) -> bool:
+    """Return whether the installed eslint-config-invenio is recent enough.
+
+    Asks pnpm itself (``pnpm ls --json``) for the installed version: pnpm's answer
+    is the project's actual resolved state, and comparing it with ``packaging``
+    (as in ``core.dependency_check``) handles any version format -- pre-
+    release, build-metadata and local suffixes included.
+
+    Any invalid answer (pnpm failed, output unparseable, package not
+    a direct dependency) counts as "not recent": the caller's ``pnpm add``
+    then both upgrades and repairs, and surfaces a real error if one exists.
+
+    Args:
+        root: Project root directory
+
+    Returns:
+        True if the installed version satisfies ``_ESLINT_CONFIG_MIN_VERSION``
+
+    """
+    result = process.run(
+        ["pnpm", "ls", _ESLINT_CONFIG_PACKAGE, "--depth", "0", "--json"],
+        cwd=root,
+        check=False,
+        output_mode=ProcessOutputMode.CAPTURE,
+    )
+    if not result.success:
+        return False
+
+    try:
+        projects = json.loads(result.stdout)
+        for project in projects:
+            deps = {**project.get("dependencies", {}), **project.get("devDependencies", {})}
+            entry = deps.get(_ESLINT_CONFIG_PACKAGE)
+            if entry is not None and Version(entry["version"]) >= _ESLINT_CONFIG_MIN_VERSION:
+                return True
+    except AttributeError, KeyError, TypeError, ValueError:
+        return False
+    return False
 
 
 def _run_prettier(root: Path, code_directories: list[Path], quiet: bool) -> process.ProcessResult:
