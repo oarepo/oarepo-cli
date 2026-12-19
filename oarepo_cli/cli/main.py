@@ -16,7 +16,9 @@ from oarepo_cli.cli.installer import new_repository
 from oarepo_cli.cli.library import library_app
 from oarepo_cli.cli.repository import repository_app
 from oarepo_cli.core import signals
+from oarepo_cli.core.context import discover_context
 from oarepo_cli.core.dependency_check import check_invenio_cli_version
+from oarepo_cli.core.run_script import sync_run_script
 
 # Create the root CLI application
 app = typer.Typer(
@@ -98,6 +100,14 @@ def main(
 
         os.chdir(cd)
         ctx.obj["cwd"] = cd
+
+    # Pin run.sh; oarepo-cli major must be the project's OARepo major
+    if ctx.invoked_subcommand != "new":
+        try:
+            context = discover_context()
+        except Exception:  # noqa: BLE001 - unresolvable project: the command itself reports why
+            context = None
+        sync_run_script(context)
 
 
 def cli_main() -> None:
