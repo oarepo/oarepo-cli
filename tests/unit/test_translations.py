@@ -60,6 +60,40 @@ def test_copy_translations_copies_files(mock_context: Mock, tmp_path: Path, monk
     assert (site_packages / "subdir" / "file2.txt").read_text() == "content2"
 
 
+def test_copy_translations_handles_hardlinks(
+    mock_context: Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hardlinked overlay/target files (as uv may install them) must not fail or write through the link."""
+    import os
+
+    from oarepo_cli.services import process
+
+    src = tmp_path / "collected_translations"
+    (src / "pkg").mkdir(parents=True)
+    site_packages = tmp_path / "site-packages"
+    (site_packages / "pkg").mkdir(parents=True)
+
+    # identical file: overlay and target share one inode
+    (src / "pkg" / "same.po").write_text("same")
+    os.link(src / "pkg" / "same.po", site_packages / "pkg" / "same.po")
+
+    # differing file: target is a hardlink to a "cache" file that must stay untouched
+    (src / "pkg" / "changed.po").write_text("overlay")
+    cache_file = tmp_path / "uv-cache.po"
+    cache_file.write_text("original")
+    os.link(cache_file, site_packages / "pkg" / "changed.po")
+
+    mock_result = Mock(spec=process.ProcessResult)
+    mock_result.stdout = str(site_packages) + "\n"
+    monkeypatch.setattr("oarepo_cli.services.translations.process.run", Mock(return_value=mock_result))
+
+    translations.copy_translations(mock_context, collected_translations_dir=str(src), quiet=True)
+
+    assert (site_packages / "pkg" / "same.po").read_text() == "same"
+    assert (site_packages / "pkg" / "changed.po").read_text() == "overlay"
+    assert cache_file.read_text() == "original"
+
+
 def test_copy_translations_handles_missing_source(
     mock_context: Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

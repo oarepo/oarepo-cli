@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import shutil
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -60,6 +61,22 @@ def run_translations(
     )
 
 
+def _overlay_copy(src: str | Path, dst: str | Path) -> str | Path:
+    """Copy a single overlay file, safe against hardlinked installs.
+
+    uv may install files as hardlinks into its cache, so files with identical
+    content in the overlay and the target package can share one inode. Skip
+    those (``shutil.copy2`` would raise ``SameFileError``) and unlink any other
+    existing destination first, so the copy never writes through a hardlink
+    into uv's cache or other virtualenvs.
+    """
+    dst_path = Path(dst)
+    if dst_path.exists() and dst_path.samefile(src):
+        return dst
+    dst_path.unlink(missing_ok=True)
+    return shutil.copy2(src, dst)
+
+
 def copy_translations(
     context: ProjectContext,
     *,
@@ -106,18 +123,13 @@ def copy_translations(
     if not quiet:
         pass
 
-    # Use cp -R to recursively copy and merge
-    # The /. pattern copies contents and merges into existing directories (works on both BSD and GNU cp)
-    import shutil
-
-    # Python's shutil.copytree with dirs_exist_ok=True is equivalent to cp -R
-    # Copy all items from src into site_packages
+    # Recursively copy and merge src into site_packages (equivalent to cp -R src/. site_packages)
     for item in src.iterdir():
         dest = site_packages / item.name
         if item.is_dir():
-            shutil.copytree(item, dest, dirs_exist_ok=True)
+            shutil.copytree(item, dest, dirs_exist_ok=True, copy_function=_overlay_copy)
         else:
-            shutil.copy2(item, dest)
+            _overlay_copy(item, dest)
 
     if not quiet:
         pass
