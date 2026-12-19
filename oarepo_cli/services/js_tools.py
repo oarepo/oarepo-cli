@@ -27,10 +27,14 @@ from oarepo_cli.services.process import ProcessOutputMode
 # and the subsequent ``patch-package`` postinstall would fail under pnpm.
 _SEMANTIC_UI_THEME_ENV = {"INVENIO_APP_THEME": '["semantic-ui"]'}
 
-# The generated .eslintrc.yaml extends configs/react18.yaml, which
-# eslint-config-invenio only ships since this minimum version.
+# The React 18 .eslintrc.yaml extends configs/react18.yaml, which
+# eslint-config-invenio only ships since this minimum version. That version's
+# default (React 16) config is unchanged, so it serves both templates.
 _ESLINT_CONFIG_PACKAGE = "@inveniosoftware/eslint-config-invenio"
 _ESLINT_CONFIG_MIN_VERSION = Version("2.1.0")
+
+# React majors from this one on get the React 18 eslint config.
+_REACT_MODERN_MAJOR = 18
 
 
 def run_jslint(context: ProjectContext, *, quiet: bool = False) -> process.ProcessResult:
@@ -73,8 +77,7 @@ def run_jslint(context: ProjectContext, *, quiet: bool = False) -> process.Proce
         return result
 
     # Write ESLint config
-    eslintrc = root / ".eslintrc.yaml"
-    eslintrc.write_text(resources.read_text("eslintrc.yaml.tmpl"))
+    _write_eslintrc(context, root)
 
     # Run eslint with --fix
     eslint_bin = root / "node_modules" / ".bin" / "eslint"
@@ -155,8 +158,7 @@ def run_repository_jslint(context: ProjectContext, *, quiet: bool = False) -> pr
     top_level_node_modules = _ensure_repository_node_modules(context, root, quiet=quiet)
 
     # Write ESLint config
-    eslintrc = root / ".eslintrc.yaml"
-    eslintrc.write_text(resources.read_text("eslintrc.yaml.tmpl"))
+    _write_eslintrc(context, root)
 
     # Filter code directories to those with JS files
     code_directories = [d for d in context.code_directories if d.name != "tests"]
@@ -197,6 +199,30 @@ def run_repository_jslint(context: ProjectContext, *, quiet: bool = False) -> pr
     # Run prettier
     dirs_with_js_paths = [root / d for d in dirs_with_js]
     return _run_prettier(root, dirs_with_js_paths, quiet)
+
+
+def _write_eslintrc(context: ProjectContext, root: Path) -> None:
+    """Write ``.eslintrc.yaml`` matching the project's React major version.
+
+    The same oarepo-cli serves maintenance branches (React 16, classic JSX
+    runtime -- ``React`` must be in scope) and new ones (React 18). The React
+    version is read from the instance's merged ``package.json`` written by
+    ``invenio webpack create`` -- present for libraries and repositories alike.
+    """
+    from oarepo_cli.services.repository import get_instance_path
+
+    # ponytail: no instance package.json yet -> React 16 config; on React 18 it
+    # only asks for a redundant ``import React``, never hides a runtime error.
+    template = "eslintrc-react16.yaml.tmpl"
+    try:
+        package = json.loads((get_instance_path(context) / "assets" / "package.json").read_text())
+        react = {**package.get("devDependencies", {}), **package.get("dependencies", {})}["react"]
+        react_major = int(react.lstrip("^~>=v ").split(".")[0])
+        if react_major >= _REACT_MODERN_MAJOR:
+            template = "eslintrc.yaml.tmpl"
+    except OSError, KeyError, TypeError, ValueError, AttributeError:
+        pass
+    (root / ".eslintrc.yaml").write_text(resources.read_text(template))
 
 
 def _filter_dirs_with_js_files(root: Path, dir_names: list[str]) -> list[str]:
