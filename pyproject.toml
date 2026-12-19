@@ -84,7 +84,7 @@ oarepo15 = [
     # solely so PyProjectData.oarepo_versions (see pyproject_reader.py) can
     # detect "15" for `oarepo-cli library oarepo-versions`, which drives the
     # CI test matrix in run.sh/.github/workflows.
-    "oarepo>=15.0.0,<16.0.0",
+    "oarepo>=15.0.0dev0,<16.0.0",
 ]
 
 # CESNET GitLab PyPI registry, used to resolve the CESNET-patched
