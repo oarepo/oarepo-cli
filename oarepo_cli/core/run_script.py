@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
 from packaging.requirements import InvalidRequirement, Requirement
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
 from oarepo_cli import __version__
 from oarepo_cli.services.pyproject_reader import PyProjectReader
@@ -53,6 +53,8 @@ _TEMPLATE_URLS = (
     "repository: https://github.com/oarepo/nrp-app-copier/blob/rdm-14/template/run.sh"
 )
 
+_SAFE_PIN = re.compile(r"[0-9A-Za-z.<>=!~,]+")
+
 _PIN_LINE = re.compile(r'^OAREPO_CLI_VERSION="\$\{OAREPO_CLI_VERSION:-.*\}"$', re.MULTILINE)
 
 
@@ -65,7 +67,11 @@ def sync_run_script(context: ProjectContext | None, prefix: Path | None = None) 
         prefix: Python prefix we run from (``sys.prefix``; for tests).
 
     """
+    re_run = os.environ.pop(_REEXEC_GUARD, None)  # don't leak it into the processes we spawn
     script = _run_script(prefix)
+    # --cd may point elsewhere: never rewrite the run.sh of another project
+    if script is not None and context is not None and script.parent.resolve() != context.root_directory.resolve():
+        script = None
     _reject_runner_sh(context.root_directory if context else script.parent if script else Path.cwd())
     expected = context.oarepo_version if context else None
     pin = _pin_for(context, expected) if context and expected else LEGACY_PIN
@@ -78,16 +84,16 @@ def sync_run_script(context: ProjectContext | None, prefix: Path | None = None) 
     problem = f"oarepo-cli {__version__} does not match this project's OARepo {expected}."
     if "OAREPO_CLI_VERSION" in os.environ:
         _fail(problem, f'Set OAREPO_CLI_VERSION="{pin}" (it is now "{os.environ["OAREPO_CLI_VERSION"]}") and re-run.')
-    if script is None or not _PIN_LINE.search(text := script.read_text()) or os.environ.get(_REEXEC_GUARD):
+    if script is None or not _PIN_LINE.search(text := script.read_text()) or re_run:
         _fail(problem, f'Install "oarepo-cli{pin}" and re-run.')
 
-    _replace(script, _PIN_LINE.sub(_pin_line(pin), text))
+    _replace(script, _PIN_LINE.sub(lambda _: _pin_line(pin), text))
     (script.parent / ".tools" / "venv" / ".oarepo-cli-version").unlink(missing_ok=True)  # force reinstall
     print(f"{problem}\nSwitching {script} to oarepo-cli{pin} (please commit run.sh).", file=sys.stderr)  # noqa: T201
     os.environ[_REEXEC_GUARD] = "1"
     # run.sh adds the "library"/"repository" group itself, so don't pass it twice
     args = sys.argv[2:] if sys.argv[1:2] in (["library"], ["repository"]) else sys.argv[1:]
-    os.execv("/bin/bash", ["/bin/bash", str(script), *args])  # noqa: S606
+    os.execvp("bash", ["bash", str(script), *args])  # noqa: S606, S607 - list argv, no shell
 
 
 def _reject_runner_sh(root: Path) -> None:
@@ -134,7 +140,7 @@ def _pin_unpinned(script: Path, pin: str) -> bool:
     template = f"{match.group(1).decode()}_run.sh"
 
     text = resources.files("oarepo_cli.scripts").joinpath(template).read_text()
-    _replace(script, _PIN_LINE.sub(_pin_line(pin), text))
+    _replace(script, _PIN_LINE.sub(lambda _: _pin_line(pin), text))
     print(f"Pinned {script} to oarepo-cli{pin}; please commit it.", file=sys.stderr)  # noqa: T201
     return True
 
@@ -156,10 +162,17 @@ def _pin_for(context: ProjectContext, major: int) -> str:
         if (
             req.name == "oarepo"
             and req.specifier.prereleases
-            and any(Version(s.version).major == major for s in req.specifier)
+            and any(_major(s.version) == major for s in req.specifier)
         ):
             return f">={major}.0.0.dev0,<{major + 1}"
     return f">={major},<{major + 1}"
+
+
+def _major(version: str) -> int | None:
+    try:
+        return Version(version).major
+    except InvalidVersion:
+        return None
 
 
 def _run_script(prefix: Path | None) -> Path | None:
@@ -171,6 +184,10 @@ def _run_script(prefix: Path | None) -> Path | None:
 
 
 def _pin_line(pin: str) -> str:
+    """Build the ``run.sh`` pin line; ``pin`` lands in bash code, so only plain specifiers pass."""
+    if not _SAFE_PIN.fullmatch(pin):
+        msg = f"Refusing to write unsafe oarepo-cli pin {pin!r} into run.sh"
+        raise ValueError(msg)
     return f'OAREPO_CLI_VERSION="${{OAREPO_CLI_VERSION:-{pin}}}"'
 
 
@@ -178,5 +195,9 @@ def _replace(script: Path, text: str) -> None:
     """Atomically replace ``script``: a fresh inode, never a half-written script."""
     with tempfile.NamedTemporaryFile("w", dir=script.parent, delete=False) as tmp:
         tmp.write(text)
-    Path(tmp.name).chmod(script.stat().st_mode)
-    Path(tmp.name).replace(script)
+    try:
+        Path(tmp.name).chmod(script.stat().st_mode & 0o777)
+        Path(tmp.name).replace(script)
+    except BaseException:
+        Path(tmp.name).unlink(missing_ok=True)
+        raise
