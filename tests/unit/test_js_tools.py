@@ -246,6 +246,32 @@ def test_ensure_eslint_dependency_propagates_install_failure(tmp_path: Path, mon
     assert calls == [["pnpm", "install"]]
 
 
+# --- _write_eslintrc (React-version-dependent config) -------------------------
+
+
+@pytest.mark.parametrize(
+    ("section", "react", "expected"),
+    [
+        ("dependencies", "^18.3.1", "configs/react18.yaml'"),
+        ("devDependencies", "^18.3.1", "configs/react18.yaml'"),  # library after jstest --setup
+        ("dependencies", "^16.13.0", "eslint-config-invenio'"),
+        ("dependencies", None, "eslint-config-invenio'"),  # no instance package.json -> React 16 config
+    ],
+)
+def test_write_eslintrc_picks_config_by_react_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, section: str, react: str | None, expected: str
+) -> None:
+    monkeypatch.setattr(repository, "get_instance_path", lambda _ctx: tmp_path / "instance")
+    if react:
+        assets = tmp_path / "instance" / "assets"
+        assets.mkdir(parents=True)
+        (assets / "package.json").write_text(json.dumps({section: {"react": react}}))
+
+    js_tools._write_eslintrc(SimpleNamespace(), tmp_path)  # type: ignore[arg-type]
+
+    assert (tmp_path / ".eslintrc.yaml").read_text().splitlines()[1].endswith(expected)
+
+
 # --- _marked_result ----------------------------------------------------------
 
 
