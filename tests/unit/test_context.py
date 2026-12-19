@@ -15,6 +15,12 @@ from oarepo_cli.core.context import ContextBuilder, discover_context, find_pypro
 from oarepo_cli.core.errors import ConfigurationError, VersionMismatchError
 
 
+@pytest.fixture(autouse=True)
+def _isolate_oarepo_version_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ignore OAREPO_VERSION set by the CI matrix so detection from pyproject.toml is tested."""
+    monkeypatch.delenv("OAREPO_VERSION", raising=False)
+
+
 def test_context_discovery_from_valid_project(tmp_path: Path) -> None:
     """Test context discovery from a valid project directory."""
     # Create a minimal pyproject.toml

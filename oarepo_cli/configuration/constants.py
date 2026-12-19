@@ -21,6 +21,7 @@ KNOWN_NODE_VERSIONS = ["24", "22", "20"]
 # Based on the old library_runner.sh implementation
 OAREPO_PYTHON_COMPATIBILITY = {
     14: ["3.14"],
+    15: ["3.14"],
     # Add more versions as they become available:
     # 13: ["3.12", "3.13"],
     # 12: ["3.10", "3.11", "3.12"],
