@@ -19,9 +19,9 @@ _OLD = Path(__file__).parent / "run_script_data"
 
 @pytest.fixture
 def execs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, ...]]:
-    """Record ``os.execv`` calls instead of replacing the test process."""
+    """Record ``os.execvp`` calls instead of replacing the test process."""
     calls: list[tuple[object, ...]] = []
-    monkeypatch.setattr(run_script.os, "execv", lambda *a: calls.append(a))
+    monkeypatch.setattr(run_script.os, "execvp", lambda *a: calls.append(a))
     monkeypatch.setattr(run_script.sys, "argv", ["oarepo-cli", "library", "test"])
     monkeypatch.delenv("OAREPO_CLI_VERSION", raising=False)
     monkeypatch.delenv(run_script._REEXEC_GUARD, raising=False)
@@ -31,6 +31,7 @@ def execs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, ...]]:
 
 def _project(tmp_path: Path, script: bytes, oarepo_dep: str | None = None) -> tuple[Path, SimpleNamespace | None]:
     """Create ``run.sh`` + ``.tools/venv`` (+ pyproject); return (venv, context)."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
     (tmp_path / "run.sh").write_bytes(script)
     (tmp_path / "run.sh").chmod(0o755)
     venv = tmp_path / ".tools" / "venv"
@@ -75,7 +76,8 @@ def test_unpinned_script_of_15_beta_project_is_pinned_to_15_and_re_run(
     assert _pin(tmp_path) == 'OAREPO_CLI_VERSION="${OAREPO_CLI_VERSION:->=15.0.0.dev0,<16}"'
     assert not (venv / ".oarepo-cli-version").exists()  # forces the reinstall
     # run.sh adds "library" itself
-    assert execs == [("/bin/bash", ["/bin/bash", str(tmp_path / "run.sh"), "test"])]
+    assert execs == [("bash", ["bash", str(tmp_path / "run.sh"), "test"])]
+    assert run_script._REEXEC_GUARD in run_script.os.environ  # only for the re-run
 
 
 def test_pinned_script_with_wrong_major_is_repinned_and_re_run(tmp_path: Path, execs: list[tuple[object, ...]]) -> None:
@@ -167,6 +169,42 @@ def test_leftover_runner_sh_only_warns(
 
     assert "leftover of the deprecated runner" in capsys.readouterr().err
     assert execs == []
+
+
+def test_guard_does_not_leak_into_spawned_processes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, execs: list[tuple[object, ...]]
+) -> None:
+    monkeypatch.setenv(run_script._REEXEC_GUARD, "1")
+    venv, ctx = _project(tmp_path, (_TEMPLATES / "library_run.sh").read_bytes(), "oarepo>=14.0.0,<15")
+
+    run_script.sync_run_script(ctx, venv)  # type: ignore[arg-type]
+
+    assert run_script._REEXEC_GUARD not in run_script.os.environ
+
+
+def test_run_sh_of_another_project_is_never_rewritten(tmp_path: Path, execs: list[tuple[object, ...]]) -> None:
+    """``.tools/venv/bin/oarepo-cli --cd other ...``: the check fails, our run.sh stays."""
+    content = (_TEMPLATES / "library_run.sh").read_bytes()
+    venv, _ = _project(tmp_path / "ours", content)
+    _, other = _project(tmp_path / "other", content, "oarepo>=15.0.0,<16")
+
+    with pytest.raises(SystemExit):
+        run_script.sync_run_script(other, venv)  # type: ignore[arg-type]
+
+    assert (tmp_path / "ours" / "run.sh").read_bytes() == content
+    assert execs == []
+
+
+@pytest.mark.parametrize("pin", ['>=14"; rm -rf ~; "', ">=14,<15$(id)", ">=14\n", ""])
+def test_unsafe_pin_is_never_written(pin: str) -> None:
+    with pytest.raises(ValueError, match="unsafe"):
+        run_script._pin_line(pin)
+
+
+def test_wildcard_oarepo_specifier_does_not_crash(tmp_path: Path) -> None:
+    _, ctx = _project(tmp_path, b"", "oarepo>=15.0.0b1,==15.*")
+
+    assert run_script._pin_for(ctx, 15) == ">=15.0.0.dev0,<16"  # type: ignore[arg-type]
 
 
 def test_shipped_templates_are_pinned_and_recognisable() -> None:
