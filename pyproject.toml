@@ -79,12 +79,12 @@ tests = [
     "pytest-subprocess>=1.5.0",
     "pytest-mock>=3.14.0",
 ]
-oarepo14 = [
+oarepo15 = [
     # Never installed (no run.sh/CI target requests this extra) -- exists
     # solely so PyProjectData.oarepo_versions (see pyproject_reader.py) can
-    # detect "14" for `oarepo-cli library oarepo-versions`, which drives the
+    # detect "15" for `oarepo-cli library oarepo-versions`, which drives the
     # CI test matrix in run.sh/.github/workflows.
-    "oarepo>=14.0.0,<15.0.0",
+    "oarepo>=15.0.0,<16.0.0",
 ]
 
 # CESNET GitLab PyPI registry, used to resolve the CESNET-patched
