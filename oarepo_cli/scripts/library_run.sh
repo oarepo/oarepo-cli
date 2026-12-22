@@ -40,17 +40,18 @@ VERSION_STAMP="${VENV_DIR}/.oarepo-cli-version"
 # Handle self-update: remove venv and reinstall
 if [[ "${1:-}" == "self-update" ]]; then
     echo "🔄 Self-updating oarepo-cli..." >&2
-    if [[ -d "${TOOLS_DIR}" ]]; then
-        echo "   Removing ${TOOLS_DIR}..." >&2
-        rm -rf "${TOOLS_DIR}"
+    if [[ -d "${VENV_DIR}" ]]; then
+        echo "   Removing ${VENV_DIR}..." >&2
+        rm -rf "${VENV_DIR}"
     fi
     shift  # Remove "self-update" from arguments
 fi
 
-# Reinstall when OAREPO_CLI_VERSION changed since the last install
+# Reinstall when OAREPO_CLI_VERSION changed since the last install.
+# Only the venv goes: CI keeps its own uv in .tools/.
 if [[ -f "${OAREPO_CLI}" ]] && [[ "$(cat "${VERSION_STAMP}" 2>/dev/null)" != "${OAREPO_CLI_VERSION}" ]]; then
     echo "🔄 OAREPO_CLI_VERSION changed to ${OAREPO_CLI_VERSION}, reinstalling oarepo-cli..." >&2
-    rm -rf "${TOOLS_DIR}"
+    rm -rf "${VENV_DIR}"
 fi
 
 # Check if we need to set up the venv

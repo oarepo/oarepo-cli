@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -212,3 +213,27 @@ def test_shipped_templates_are_pinned_and_recognisable() -> None:
         text = (_TEMPLATES / template).read_text()
         assert run_script._PIN_LINE.search(text)
         assert run_script._EXEC_LINE.search(text.encode())
+
+
+@pytest.mark.parametrize("template", ["library_run.sh", "repository_run.sh"])
+@pytest.mark.parametrize("args", [["venv"], ["self-update", "venv"]])
+def test_reinstall_keeps_the_rest_of_tools_dir(tmp_path: Path, template: str, args: list[str]) -> None:
+    """CI keeps its own ``uv`` in ``.tools/``; reinstalling oarepo-cli must not delete it."""
+    script = tmp_path / "run.sh"
+    script.write_text((_TEMPLATES / template).read_text())
+    stale = tmp_path / ".tools" / "venv" / "bin" / "oarepo-cli"  # left by an old run.sh: no version stamp
+    stale.parent.mkdir(parents=True)
+    stale.write_text("stale")
+    uv = tmp_path / ".tools" / "bin" / "uv"
+    uv.parent.mkdir()
+    # stands in for "uv venv" and "uv pip install": leaves a runnable oarepo-cli
+    uv.write_text(f'#!/bin/sh\nmkdir -p "{stale.parent}" && printf "#!/bin/sh\\n" > "{stale}" && chmod +x "{stale}"\n')
+    uv.chmod(0o755)
+
+    # PATH without the real uv, so a regression fails instead of installing from the network
+    env = {"PATH": f"{uv.parent}:/usr/bin:/bin"}
+    subprocess.run(["/bin/bash", str(script), *args], check=True, env=env)  # noqa: S603 - our own template
+
+    assert uv.exists()
+    assert stale.read_text() != "stale"
+    assert (stale.parents[1] / ".oarepo-cli-version").read_text().strip()
