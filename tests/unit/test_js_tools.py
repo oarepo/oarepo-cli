@@ -249,25 +249,34 @@ def test_ensure_eslint_dependency_propagates_install_failure(tmp_path: Path, mon
 # --- _write_eslintrc (React-version-dependent config) -------------------------
 
 
+_OAREPO_15 = 'dependencies = ["oarepo>=15,<16"]'
+_OAREPO_15_AND_14 = _OAREPO_15 + '\n[project.optional-dependencies]\noarepo14 = ["oarepo>=14,<15"]'
+
+
 @pytest.mark.parametrize(
-    ("section", "react", "expected"),
+    ("section", "react", "pyproject", "expected"),
     [
-        ("dependencies", "^18.3.1", "configs/react18.yaml'"),
-        ("devDependencies", "^18.3.1", "configs/react18.yaml'"),  # library after jstest --setup
-        ("dependencies", "^16.13.0", "eslint-config-invenio'"),
-        ("dependencies", None, "eslint-config-invenio'"),  # no instance package.json -> React 16 config
+        ("dependencies", "^18.3.1", "", "configs/react18.yaml'"),
+        ("devDependencies", "^18.3.1", "", "configs/react18.yaml'"),  # library after jstest --setup
+        ("dependencies", "^16.13.0", _OAREPO_15, "eslint-config-invenio'"),  # the instance wins
+        # no instance (the CI lint job) -> the declared OARepo versions decide
+        ("dependencies", None, _OAREPO_15, "configs/react18.yaml'"),
+        ("dependencies", None, _OAREPO_15_AND_14, "eslint-config-invenio'"),
+        ("dependencies", None, "", "eslint-config-invenio'"),  # nothing declared -> React 16 config
     ],
 )
 def test_write_eslintrc_picks_config_by_react_version(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, section: str, react: str | None, expected: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, section: str, react: str | None, pyproject: str, expected: str
 ) -> None:
     monkeypatch.setattr(repository, "get_instance_path", lambda _ctx: tmp_path / "instance")
     if react:
         assets = tmp_path / "instance" / "assets"
         assets.mkdir(parents=True)
         (assets / "package.json").write_text(json.dumps({section: {"react": react}}))
+    pyproject_path = tmp_path / "pyproject.toml"
+    pyproject_path.write_text(f"[project]\n{pyproject}\n")
 
-    js_tools._write_eslintrc(SimpleNamespace(), tmp_path)  # type: ignore[arg-type]
+    js_tools._write_eslintrc(SimpleNamespace(pyproject_path=pyproject_path), tmp_path)  # type: ignore[arg-type]
 
     assert (tmp_path / ".eslintrc.yaml").read_text().splitlines()[1].endswith(expected)
 

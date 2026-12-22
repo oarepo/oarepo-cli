@@ -36,6 +36,9 @@ _ESLINT_CONFIG_MIN_VERSION = Version("2.1.0")
 # React majors from this one on get the React 18 eslint config.
 _REACT_MODERN_MAJOR = 18
 
+# OARepo majors from this one on ship React 18.
+_REACT_MODERN_OAREPO_MAJOR = 15
+
 
 def run_jslint(context: ProjectContext, *, quiet: bool = False) -> process.ProcessResult:
     """Run ESLint and Prettier on JavaScript files.
@@ -207,11 +210,13 @@ def _write_eslintrc(context: ProjectContext, root: Path) -> None:
     The same oarepo-cli serves maintenance branches (React 16, classic JSX
     runtime -- ``React`` must be in scope) and new ones (React 18). The React
     version is read from the instance's merged ``package.json`` written by
-    ``invenio webpack create`` -- present for libraries and repositories alike.
+    ``invenio webpack create``. Without an instance (the CI lint job never
+    builds one) the OARepo versions declared in ``pyproject.toml`` decide.
     """
+    from oarepo_cli.services.pyproject_reader import PyProjectReader
     from oarepo_cli.services.repository import get_instance_path
 
-    # ponytail: no instance package.json yet -> React 16 config; on React 18 it
+    # ponytail: React version unknown -> React 16 config; on React 18 it
     # only asks for a redundant ``import React``, never hides a runtime error.
     template = "eslintrc-react16.yaml.tmpl"
     try:
@@ -220,7 +225,13 @@ def _write_eslintrc(context: ProjectContext, root: Path) -> None:
         react_major = int(react.lstrip("^~>=v ").split(".")[0])
         if react_major >= _REACT_MODERN_MAJOR:
             template = "eslintrc.yaml.tmpl"
-    except OSError, KeyError, TypeError, ValueError, AttributeError:
+    except OSError:
+        # No instance: React 18 only if every declared OARepo version ships it,
+        # so a project that still supports React 16 keeps the React 16 config.
+        versions = PyProjectReader().read(context.pyproject_path).oarepo_versions
+        if versions and min(versions) >= _REACT_MODERN_OAREPO_MAJOR:
+            template = "eslintrc.yaml.tmpl"
+    except KeyError, TypeError, ValueError, AttributeError:
         pass
     (root / ".eslintrc.yaml").write_text(resources.read_text(template))
 
