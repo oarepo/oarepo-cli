@@ -399,6 +399,11 @@ def test_setup_jstests_writes_config_and_installs_deps(tmp_path: Path, monkeypat
     assert any("pnpm" in call and "jest@^29" in call for call in pnpm_calls)
     # the assets path is substituted in POSIX form (forward slashes)
     assert assets.as_posix() in jest_config
+    # pnpm's nested dependencies resolve by walking up; the instance is an extra root
+    assert 'moduleDirectories: ["node_modules"]' in jest_config
+    assert f'modulePaths: ["{assets.as_posix()}/node_modules"]' in jest_config
+    # the JSX runtime follows the installed React major (React 18 drops `import React`)
+    assert "{ runtime: jsxRuntime }" in jest_config
 
 
 def test_setup_jstests_fails_without_webpack_entries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
