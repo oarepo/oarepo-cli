@@ -12,6 +12,10 @@
 
 const fs = require("fs");
 const webpackConfig = require("./build/config.json");
+// React 18 sources no longer import React, so JSX needs the automatic runtime;
+// React 16 maintenance branches may lack react/jsx-runtime and stay classic.
+const jsxRuntime =
+  parseInt(require("react/package.json").version, 10) >= 17 ? "automatic" : "classic";
 
 /** @type {import('jest').Config} */
 const config = {
@@ -22,7 +26,10 @@ const config = {
   ],
   coverageDirectory: "_coverage",
   coverageProvider: "v8",
-  moduleDirectories: ["@@ASSETS_PATH@@/node_modules"],
+  // "node_modules" keeps Jest's walk-up lookup, which pnpm's nested dependencies
+  // need; the instance's node_modules is added for sources outside the instance.
+  moduleDirectories: ["node_modules"],
+  modulePaths: ["@@ASSETS_PATH@@/node_modules"],
   moduleFileExtensions: ["js", "jsx", "json"],
   moduleNameMapper: {
     ...Object.fromEntries(
@@ -51,7 +58,7 @@ const config = {
           targets: { chrome: '48' },
           modules: 'auto'
         }],
-        '@babel/preset-react'
+        ['@babel/preset-react', { runtime: jsxRuntime }]
       ],
       plugins: [
         '@babel/plugin-transform-modules-commonjs',
