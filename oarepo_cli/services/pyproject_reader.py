@@ -1,16 +1,17 @@
 # SPDX-FileCopyrightText: 2026 CESNET z.s.p.o.
 # SPDX-License-Identifier: MIT
 
-"""Typed parsing of pyproject.toml via tomllib (no grep/sed/awk)."""
+"""Typed parsing of pyproject.toml via tomlkit."""
 
 from __future__ import annotations
 
 import logging
-import tomllib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+import tomlkit
 from packaging.requirements import InvalidRequirement, Requirement
+from tomlkit.exceptions import TOMLKitError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -204,8 +205,8 @@ class PyProjectReader:
             raise ConfigurationError(f"pyproject.toml not found at {path}")
 
         try:
-            data = tomllib.loads(path.read_text(encoding="utf-8"))
-        except tomllib.TOMLDecodeError as exc:
+            data = tomlkit.parse(path.read_text(encoding="utf-8")).unwrap()
+        except TOMLKitError as exc:
             raise ConfigurationError(f"Invalid TOML in {path}: {exc}") from exc
 
         return PyProjectData(raw=data)

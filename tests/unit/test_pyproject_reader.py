@@ -3,9 +3,7 @@
 
 """Tests for oarepo_cli.services.pyproject_reader.
 
-PyProjectReader has exactly one real implementation (tomllib against a real
-file), so it's exercised directly against real pyproject.toml files written
-under tmp_path rather than through mocks.
+These tests exercise PyProjectReader against real pyproject.toml files under tmp_path.
 """
 
 from __future__ import annotations
@@ -59,6 +57,9 @@ Homepage = "https://example.com"
 
     assert data.homepage == "https://example.com"
     assert data.dependencies == ["click>=8.0"]
+    assert type(data.raw) is dict
+    assert type(data.dependencies) is list
+    assert type(data.dependencies[0]) is str
 
 
 def test_extracts_single_oarepo_version_from_dependencies(tmp_path: Path) -> None:
@@ -285,11 +286,13 @@ def test_missing_file_raises_configuration_error(tmp_path: Path) -> None:
     assert "not found" in str(exc_info.value)
 
 
-def test_invalid_toml_raises_configuration_error(tmp_path: Path) -> None:
-    """Malformed TOML raises ConfigurationError instead of a raw tomllib exception."""
-    (tmp_path / "pyproject.toml").write_text("invalid [[[[ syntax")
+@pytest.mark.parametrize("content", ["invalid [[[[ syntax", 'project = { name = "a", name = "b" }'])
+def test_invalid_toml_raises_configuration_error(tmp_path: Path, content: str) -> None:
+    """Malformed TOML raises ConfigurationError with the file path."""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content)
 
     with pytest.raises(ConfigurationError) as exc_info:
-        pyproject_reader.PyProjectReader().read(tmp_path / "pyproject.toml")
+        pyproject_reader.PyProjectReader().read(path)
 
-    assert "Invalid TOML" in str(exc_info.value)
+    assert f"Invalid TOML in {path}" in str(exc_info.value)

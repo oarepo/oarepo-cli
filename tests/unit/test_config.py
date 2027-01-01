@@ -98,6 +98,7 @@ security = { demo_user_password = "secure-password" }
     assert config.test.skip_services is True
     assert config.venv.path == Path("/custom/venv")
     assert config.python.binary == "python3.11"
+    assert type(config.python.binary) is str
     # [tool.oarepo-cli].oarepo.version is deliberately ignored (deprecated --
     # see PyProjectData.oarepo_versions): the version comes from
     # [project].dependencies instead, with OAREPO_VERSION as the only
@@ -124,14 +125,16 @@ def test_missing_pyproject_returns_defaults(tmp_path: Path) -> None:
     assert config.python.binary is None
 
 
-def test_invalid_toml_raises_validation_error(tmp_path: Path) -> None:
+@pytest.mark.parametrize("content", ["invalid [[[[ syntax", 'project = { name = "a", name = "b" }'])
+def test_invalid_toml_raises_validation_error(tmp_path: Path, content: str) -> None:
     """Test that invalid TOML raises ValidationError."""
-    (tmp_path / "pyproject.toml").write_text("invalid [[[[ syntax")
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content)
 
     with pytest.raises(ValidationError) as exc_info:
         CliConfig.from_pyproject(tmp_path)
 
-    assert "Invalid TOML" in str(exc_info.value)
+    assert f"Invalid TOML in {path}" in str(exc_info.value)
 
 
 def test_merge_precedence_order() -> None:

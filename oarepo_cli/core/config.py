@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import os
-import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+import tomlkit
+from tomlkit.exceptions import TOMLKitError
 
 from oarepo_cli.configuration.constants import VENV_DIR, ServiceType
 
@@ -262,8 +264,8 @@ class CliConfig:
         content = pyproject_path.read_text(encoding="utf-8")
 
         try:
-            data = tomllib.loads(content)
-        except tomllib.TOMLDecodeError as exc:
+            data = tomlkit.parse(content).unwrap()
+        except TOMLKitError as exc:
             from oarepo_cli.core.errors import ValidationError
 
             raise ValidationError(f"Invalid TOML in {pyproject_path}: {exc}") from exc
